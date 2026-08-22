@@ -1,0 +1,37 @@
+# Paths are relative to the repository root. Override any field with --set key=value.
+algorithm: cfg_opd  # cfg_opd | vanilla_opd
+seed: 42
+student_model: models/DeepSeek-R1-Distill-Qwen-1.5B
+teacher_model: models/Skywork-OR1-Math-7B
+train_file: data/processed/train.parquet
+val_file: data/processed/val.parquet
+output_dir: results/train/cfg_opd
+logging:
+  project: cfg-opd
+  run_name: cfg-opd-l40s
+  wandb_mode: offline  # online | offline | disabled
+  log_every_steps: 1
+checkpoint:
+  save_every_steps: 100
+  keep_last: 3
+  resume: auto
+cfg_opd:
+  gamma: 0.5
+  entropy_quantile: 0.3
+  top_k_logits: 100
+lora:
+  rank: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: all-linear
+verl:
+  # Modern VERL workers expose set_loss_fn(loss_fn). The project driver
+  # registers CFGOPDTrainer.verl_loss_fn() after worker initialization.
+  trainer: ppo
+  actor_strategy: fsdp2
+  rollout_name: vllm
+  train_batch_size: 64
+  micro_batch_size_per_gpu: 1
+  max_prompt_length: 2048
+  max_response_length: 2048
+  num_rollouts: 4

@@ -1,0 +1,130 @@
+# Native VERL PPO/OPD topology for 8x L40S.
+defaults:
+  - ppo_trainer
+  - _self_
+
+hydra:
+  searchpath:
+    - file://${oc.env:VERL_ROOT,../../third_party/verl}/verl/trainer/config
+
+data:
+  train_files: data/processed/train.parquet
+  val_files: data/processed/val.parquet
+  custom_cls:
+    path: train/data_adapter.py
+    name: CFGOPDRLHFDataset
+  # Two replicas of one frozen 7B teacher run on the dedicated GPUs; start
+  # conservatively and raise this after measuring local sequence lengths.
+  # Six actor ranks require a globally divisible batch.  This value is also
+  # the PPO mini-batch below, so one synchronized CFG-OPD update is emitted
+  # per rollout batch without retaining an oversized replay batch.
+  train_batch_size: 24
+  max_prompt_length: 2048
+  max_response_length: 1024
+
+actor_rollout_ref:
+  model:
+    path: models/DeepSeek-R1-Distill-Qwen-1.5B
+    # Imported by every actor Ray worker before distillation config parsing.
+    # This registers the custom loss and installs the CFG logit callback in
+    # the process that actually performs FSDP training.
+    external_lib: train.trainers.cfg_opd_distillation
+    lora_rank: 16
+    lora_alpha: 32
+    target_modules: all-linear
+  actor:
+    strategy: fsdp2
+    ppo_mini_batch_size: 24
+    ppo_micro_batch_size_per_gpu: 2
+    checkpoint:
+      # FSDP checkpoints retain only trainable LoRA tensors.  This is both the
+      # intended artifact for CFG-OPD and essential on the available disk.
+      save_lora_only: true
+  rollout:
+    name: vllm
+    tensor_model_parallel_size: 1
+    log_prob_micro_batch_size_per_gpu: 2
+    gpu_memory_utilization: 0.65
+    n: 1
+    temperature: 1.0
+    agent:
+      default_agent_loop: cfg_opd
+      agent_loop_config_path: train/configs/cfg_opd_agent_loops.yaml
+
+distillation:
+  enabled: true
+  n_gpus_per_node: 2
+  nnodes: 1
+  # MTI-style negative cue.  The positive teacher always receives the normal
+  # student prompt unchanged; this cue is injected only for incorrect
+  # trajectories when constructing the negative teacher distribution.
+  cfg_opd_prompts:
+    negative: |-
+      OUTPUT ERROR
+    # The public VERL vLLM client exposes prompt log-probs rather than a KV
+    # handle.  We therefore select MTI positions from a top-k+tail entropy
+    # trace, then issue suffix-only negative teacher requests for those tokens.
+    entropy_topk: 100
+    negative_max_concurrency: 16
+    # Positive trace and MTI suffix probes must use one teacher pool and one
+    # stable cache session.  VERL pins that session to a vLLM replica, whose
+    # native prefix KV cache can then reuse normal-trace prefix blocks.
+    cache_teacher_key: positive
+  distillation_loss:
+    loss_mode: cfg_opd
+    # Teachers send their top-k probabilities.  CFG delta is restricted to the
+    # positive teacher's top-k, while its remaining probability mass is kept
+    # as a tail bucket in the reverse-KL loss.
+    topk: 100
+    cfg_gamma: 0.5
+    cfg_entropy_quantile: 0.3
+    use_task_rewards: false
+    use_policy_gradient: false
+  teacher_models:
+    positive:
+      key: positive
+      model_path: models/Skywork-OR1-Math-7B
+      # Both available teacher GPUs serve the *same* frozen logical teacher.
+      # A trajectory is sticky-routed to one replica for cache reuse; separate
+      # trajectories still load balance across both replicas.
+      num_replicas: 2
+      inference:
+        name: vllm
+        tensor_model_parallel_size: 1
+        gpu_memory_utilization: 0.88
+        # Teachers are frozen inference servers; unlike student rollout they
+        # never receive actor weight synchronization, so they must load the
+        # local Skywork checkpoint rather than vLLM's dummy initialization.
+        load_format: auto
+        # Keep teacher validation and server capacity aligned with the actual
+        # student prompt/rollout limits.  VERL subsequently converts this to a
+        # teacher-forcing context length plus one generated token.
+        prompt_length: ${data.max_prompt_length}
+        response_length: ${data.max_response_length}
+        enable_prefix_caching: true
+
+trainer:
+  nnodes: 1
+  n_gpus_per_node: 6
+  total_epochs: 2
+  # CFG-OPD directly distils one on-policy rollout batch.  Do not inherit
+  # VERL's PPO-oriented default of four parameter-sync substeps: it would
+  # split 24 trajectories into groups of six and upsample each back to 24.
+  parameter_sync_step: 1
+  project_name: cfg-opd
+  experiment_name: cfg-opd-l40s-8gpu-b24-m2
+  logger: [console, wandb]
+  default_local_dir: results/train/cfg_opd/checkpoints
+  save_freq: 100
+  test_freq: 100
+  max_actor_ckpt_to_keep: 3
+
+# CFG-OPD is a direct distillation loss: it neither trains a value critic nor
+# consumes PPO advantages.  Explicitly disable the default GAE critic.
+critic:
+  enable: false
+
+reward:
+  custom_reward_function:
+    path: data/cfg_opd_reward.py
+    name: compute_score

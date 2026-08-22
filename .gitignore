@@ -1,0 +1,41 @@
+# Local model weights and datasets
+/models/
+/data/
+
+# Training, evaluation, checkpoint, and logging output
+/results/
+/outputs/
+/wandb/
+wandb/
+*.tfevents.*
+events.out.tfevents.*
+
+# Checkpoints and exported model artifacts outside the project directories above
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.onnx
+*.adapter
+
+# Python generated files and test/coverage output
+__pycache__/
+*.py[cod]
+*.so
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local environments, credentials, editor, and OS metadata
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+env/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

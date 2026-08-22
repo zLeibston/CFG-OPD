@@ -1,0 +1,2 @@
+- name: cfg_opd
+  _target_: train.trainers.cfg_opd_agent.CFGOPDAgentLoop

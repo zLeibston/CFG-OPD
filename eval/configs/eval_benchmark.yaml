@@ -1,0 +1,16 @@
+model_path: models/DeepSeek-R1-Distill-Qwen-1.5B
+# Export a VERL checkpoint first with scripts/export_lora_adapter.sh, then set
+# this to e.g. results/train/cfg_opd/adapters/step_100/lora_adapter.
+adapter_path: null
+output_dir: results/bench
+max_new_tokens: 2048
+temperature: 0.0
+benchmarks:
+  - name: MATH500
+    file: data/benchmark/MATH500/test.jsonl
+  - name: AIME24
+    file: data/benchmark/AIME24/data/train-00000-of-00001.parquet
+  - name: AMC23
+    file: data/benchmark/AMC23/test-00000-of-00001.parquet
+  - name: GSM8K
+    file: data/benchmark/GSM8K/main/test-00000-of-00001.parquet

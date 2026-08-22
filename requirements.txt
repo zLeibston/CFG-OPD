@@ -1,0 +1,13 @@
+# Install PyTorch matching your CUDA build before these packages.
+torch>=2.4
+transformers>=4.48
+accelerate>=1.2
+peft>=0.14
+datasets>=3.2
+pyarrow>=18
+pandas>=2.2
+PyYAML>=6.0
+sympy>=1.13
+pytest>=8.0
+# Install VERL from its supported release/commit for your CUDA, vLLM and Ray stack.
+verl>=0.5
